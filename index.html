@@ -108,6 +108,11 @@
   .rbox .l{flex:1;font-size:12.5px;color:#8fc4ae;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .rbox button{background:#1e4538;border:1px solid #2d6b53;color:#bfe8d6;border-radius:9px;
     padding:9px 11px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;flex-shrink:0}
+  .rbox.over{background:#3a2d12;border-color:var(--warn);animation:ring .7s ease-in-out 4}
+  .rbox.over .t{color:var(--warn)}
+  .rbox.over .l{color:#e8cfa0}
+  .rbox.over button{background:#4a3a18;border-color:#6b5324;color:#f0dcb4}
+  @keyframes ring{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
 
   nav{position:fixed;left:0;right:0;bottom:0;z-index:70;background:rgba(14,26,24,.96);
     backdrop-filter:blur(12px);border-top:1px solid var(--line);
@@ -300,7 +305,40 @@ var LS = "mahmood_gym_v1", CFG_KEY = "mahmood_gym_cfg_v1";
 var S = { tab:"today", sets:[], done:{}, inputs:{}, open:null, picked:{},
           rest:null, sync:"idle", lastSync:0, msg:null };
 var CFG = { url:"", token:"" };
-var saveTimer = null, restTimer = null, syncTimer = null, msgTimer = null;
+var saveTimer = null, restTimer = null, syncTimer = null, msgTimer = null, hideTimer = null;
+
+/* iOS لا يسمح بتشغيل صوت إلا من سياق لمسة المستخدم، ولا يدعم الاهتزاز.
+   لذلك نفتح قناة الصوت عند أول لمسة ونبقيها مفتوحة للنغمة لاحقاً. */
+var AC = null;
+function unlockAudio(){
+  try{
+    var C = window.AudioContext || window.webkitAudioContext;
+    if(!C) return;
+    if(!AC) AC = new C();
+    if(AC.state === "suspended") AC.resume();
+    var o = AC.createOscillator(), g = AC.createGain();
+    g.gain.value = 0.00001;
+    o.connect(g); g.connect(AC.destination);
+    o.start(); o.stop(AC.currentTime + 0.01);
+  }catch(e){}
+}
+function beep(){
+  try{ if(navigator.vibrate) navigator.vibrate([160,90,160]); }catch(e){}
+  try{
+    if(!AC) return;
+    if(AC.state === "suspended") AC.resume();
+    var t0 = AC.currentTime;
+    [0, 0.26, 0.52].forEach(function(off){
+      var o = AC.createOscillator(), g = AC.createGain();
+      o.type = "sine"; o.frequency.value = 880;
+      g.gain.setValueAtTime(0.00001, t0+off);
+      g.gain.exponentialRampToValueAtTime(0.3, t0+off+0.02);
+      g.gain.exponentialRampToValueAtTime(0.00001, t0+off+0.2);
+      o.connect(g); g.connect(AC.destination);
+      o.start(t0+off); o.stop(t0+off+0.22);
+    });
+  }catch(e){}
+}
 
 function pad(n){ return (n<10?"0":"")+n; }
 function todayKey(){ var d=new Date(); return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate()); }
@@ -663,8 +701,11 @@ function viewSetup(){
 
 /* ---------- مؤقت الراحة ---------- */
 function startRest(sec, label){
-  S.rest = { end: Date.now()+sec*1000 };
-  document.getElementById("rest").className = "on";
+  clearTimeout(hideTimer);
+  S.rest = { end: Date.now()+sec*1000, label: label, over: false };
+  var box = document.getElementById("rest");
+  box.className = "on";
+  box.firstElementChild.className = "rbox";
   document.getElementById("rl").textContent = label;
   tickRest();
   clearInterval(restTimer);
@@ -675,22 +716,24 @@ function tickRest(){
   var left = Math.max(0, Math.round((S.rest.end - Date.now())/1000));
   var el = document.getElementById("rt");
   if(el) el.textContent = Math.floor(left/60)+":"+pad(left%60);
-  if(left<=0) endRest(true);
-}
-function endRest(beep){
-  clearInterval(restTimer); S.rest=null;
-  var box = document.getElementById("rest");
-  if(box) box.className="";
-  if(beep){
-    try{ if(navigator.vibrate) navigator.vibrate([160,90,160]); }catch(e){}
-    try{
-      var C = window.AudioContext||window.webkitAudioContext; if(!C) return;
-      var c=new C(), o=c.createOscillator(), g=c.createGain();
-      o.type="sine"; o.frequency.value=760; g.gain.value=.16;
-      o.connect(g); g.connect(c.destination); o.start();
-      setTimeout(function(){ try{o.stop(); c.close();}catch(e){} }, 320);
-    }catch(e){}
+  if(left<=0 && !S.rest.over){
+    /* الجوال على الصامت يكتم نغمة الويب على iOS، فالإشارة البصرية هي الأساس */
+    S.rest.over = true;
+    clearInterval(restTimer);
+    var box = document.getElementById("rest");
+    if(box){
+      box.firstElementChild.className = "rbox over";
+      document.getElementById("rl").textContent = "انتهت الراحة — جاهز للسيت التالي";
+    }
+    beep();
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(function(){ endRest(); }, 12000);
   }
+}
+function endRest(){
+  clearInterval(restTimer); clearTimeout(hideTimer); S.rest=null;
+  var box = document.getElementById("rest");
+  if(box){ box.className=""; box.firstElementChild.className = "rbox"; }
 }
 
 /* ---------- الأحداث ---------- */
@@ -705,6 +748,7 @@ function findEx(name){
 document.addEventListener("click", async function(evt){
   var t = evt.target.closest("[data-act]");
   if(!t) return;
+  unlockAudio();   /* كل لمسة تُبقي قناة الصوت مفتوحة — شرط iOS */
   var a = t.dataset.act, name = t.dataset.ex, ex = name ? findEx(name) : null;
   var key = todayKey();
 
@@ -738,10 +782,17 @@ document.addEventListener("click", async function(evt){
     S.sets = S.sets.filter(function(x){ return x.id!==id; });
     queueSave(); render(); return;
   }
-  if(a==="finish"){ S.done[key]=sessionOf(key)||"custom"; queueSave(); endRest(false); render(); return; }
+  if(a==="finish"){ S.done[key]=sessionOf(key)||"custom"; queueSave(); endRest(); render(); return; }
   if(a==="undone"){ delete S.done[key]; queueSave(); render(); return; }
-  if(a==="rest-add"){ if(S.rest){ S.rest.end += 15000; tickRest(); } return; }
-  if(a==="rest-skip"){ endRest(false); return; }
+  if(a==="rest-add"){
+    if(S.rest){
+      S.rest.end = Math.max(Date.now(), S.rest.end) + 15000;
+      if(S.rest.over){ S.rest.over=false; startRest(Math.round((S.rest.end-Date.now())/1000), S.rest.label); }
+      else tickRest();
+    }
+    return;
+  }
+  if(a==="rest-skip"){ endRest(); return; }
 
   if(a==="pick-open"){
     document.getElementById("popts").innerHTML = Object.keys(PROGRAM).map(function(k){
