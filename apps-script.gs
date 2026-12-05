@@ -72,6 +72,14 @@ function push(sh, body) {
   }).filter(function (r) { return r[0] && r[2]; });
 
   var last = sh.getLastRow();
+  var had  = Math.max(0, last - 1);
+
+  // حارس ضد مسح النسخة الاحتياطية: لو الجوال فقد بياناته وأرسل سجلاً شبه فارغ،
+  // لا نستبدل سجلاً كبيراً في الشيت. التطبيق يسأل عندها قبل أن يفرض الاستبدال.
+  if (had >= 10 && rows.length < had * 0.5 && body.force !== true) {
+    return { ok: false, error: 'guard', had: had, incoming: rows.length };
+  }
+
   if (last >= 2) sh.getRange(2, 1, last - 1, 6).clearContent();
   if (rows.length) sh.getRange(2, 1, rows.length, 6).setValues(rows);
 

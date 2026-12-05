@@ -669,6 +669,7 @@ async function callSheet(payload){
     var j = await res.json();
     if(j && j.ok){ S.sync="ok"; paintSync(); return j; }
     S.sync="off"; paintSync();
+    if(j && j.error === "guard") return j;   /* يُعالَج في مكان النداء */
     return {ok:false, error:(j && j.error==="bad-token") ? "كلمة السر غير مطابقة للسكربت" : ((j&&j.error)||"رد غير متوقع من السكربت")};
   }catch(e){
     S.sync="off"; paintSync();
@@ -690,11 +691,17 @@ function foodRows(){
              tKcal:T.kcal, tP:T.p, wt:(S.wt[k]===undefined ? "" : S.wt[k]) };
   });
 }
-async function pushSheet(){
+async function pushSheet(force){
   var r = await callSheet({action:"push", sets:S.sets, done:S.done, picked:S.picked,
-                           food:foodRows()});
+                           food:foodRows(), force:(force===true)});
   if(r.ok){ S.lastSync = Date.now(); saveLocal(); }
   return r;
+}
+/* الشيت رفض استبدال سجل كبير بسجل شبه فارغ — لا نفرض إلا بموافقتك الصريحة */
+function guardMsg(r){
+  return "الشيت فيه "+r.had+" صف وجوالك فيه "+r.incoming+" فقط. "+
+         "أوقفتُ الرفع حتى لا تُمسح نسختك الاحتياطية. "+
+         "لو جوالك جديد أو مُسحت بياناته، استخدم «استرجع السجل من الشيت» بدل الرفع.";
 }
 function queueSync(){
   if(!CFG.url) return;
@@ -1675,12 +1682,20 @@ document.addEventListener("click", async function(evt){
     if(!CFG.url){ flash("bad","الصق رابط الـ Web app أولاً"); return; }
     t.textContent = "جارٍ الاختبار…";
     var r = await pushSheet();
+    if(!r.ok && r.error === "guard"){ flash("bad", guardMsg(r)); return; }
     flash(r.ok?"good":"bad", r.ok ? ("تمّ الاتصال — رُفع "+r.rows+" صف للشيت") : r.error);
     return;
   }
   if(a==="sync-now"){
     t.textContent = "جارٍ الرفع…";
     var r2 = await pushSheet();
+    if(!r2.ok && r2.error === "guard"){
+      if(confirm(guardMsg(r2) + "\n\nهل تريد فرض الرفع واستبدال الشيت؟")){
+        var rf = await pushSheet(true);
+        flash(rf.ok?"good":"bad", rf.ok ? ("تمّ رفع "+rf.rows+" صف") : rf.error);
+      }else{ flash("bad","أُلغي الرفع — نسختك في الشيت سليمة"); }
+      return;
+    }
     flash(r2.ok?"good":"bad", r2.ok ? ("تمّ رفع "+r2.rows+" صف") : r2.error);
     return;
   }
