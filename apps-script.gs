@@ -15,6 +15,7 @@
 
 var SHEET_ID = '1knfQUqLYBADq3THAlE3cpjrFo_0pzzrtmxy1sqWUaHg';
 var TAB      = 'سجل التمرين';
+var FOOD_TAB = 'سجل الغذاء';
 var TOKEN    = 'ghayyir-hadha-alan';   // ← غيّرها
 
 // مفاتيح الجلسات في التطبيق ← أسمائها في الشيت
@@ -74,7 +75,35 @@ function push(sh, body) {
   if (last >= 2) sh.getRange(2, 1, last - 1, 6).clearContent();
   if (rows.length) sh.getRange(2, 1, rows.length, 6).setValues(rows);
 
-  return { ok: true, rows: rows.length, at: new Date().toISOString() };
+  var foodRows = pushFood(body.food);
+
+  return { ok: true, rows: rows.length, food: foodRows, at: new Date().toISOString() };
+}
+
+/** صف لكل يوم في تاب الغذاء. يتخطّى بهدوء لو التاب غير موجود. */
+function pushFood(food) {
+  if (!Array.isArray(food) || !food.length) return 0;
+  var fs = SpreadsheetApp.openById(SHEET_ID).getSheetByName(FOOD_TAB);
+  if (!fs) return -1;
+
+  var rows = food.map(function (x) {
+    return [
+      toDate(x.d),
+      String(x.sess || ''),
+      Number(x.kcal)   || 0,
+      Number(x.p)      || 0,
+      Number(x.extraK) || 0,
+      Number(x.meals)  || 0,
+      Number(x.tKcal)  || 0,
+      Number(x.tP)     || 0,
+      x.wt === '' || x.wt === null || x.wt === undefined ? '' : Number(x.wt)
+    ];
+  }).filter(function (r) { return r[0]; });
+
+  var last = fs.getLastRow();
+  if (last >= 2) fs.getRange(2, 1, last - 1, 9).clearContent();
+  if (rows.length) fs.getRange(2, 1, rows.length, 9).setValues(rows);
+  return rows.length;
 }
 
 /** لاسترجاع السجل على جوال جديد أو بعد مسح بيانات المتصفح */
